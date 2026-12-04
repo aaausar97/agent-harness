@@ -6,6 +6,7 @@ from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict, Annotated
 
 from agent_harness.agents import AgentDefinition
+from agent_harness.models import create_model
 from agent_harness.runtime import RunContext, RunResult
 
 import logging
@@ -23,7 +24,7 @@ class AgentState(TypedDict):
 class LangGraphRunner:
 
 	def build_graph(self, agent:AgentDefinition):
-		model = init_chat_model(agent.model)
+		model = create_model(agent.model)
 
 		async def call_model(state: AgentState):
 			response = await model.ainvoke(

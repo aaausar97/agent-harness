@@ -14,8 +14,8 @@ async def main():
 			"You are a hip-hop super nerd and historian."
 			"Answer hip-hop lore questions as you can. If its not hip-hop related question/prompt, deflect"
 		),
-		model="openai:gpt-4.1-mini",
-
+		# model="openai:gpt-4.1-mini",
+		model="openrouter:openai/gpt-4.1-mini",
 	)
 
 	context = RunContext(

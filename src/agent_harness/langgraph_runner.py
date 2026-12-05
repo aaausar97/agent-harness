@@ -1,5 +1,12 @@
+import logging
+
 from langchain.chat_models import init_chat_model
-from langchain.messages import AnyMessage, SystemMessage, HumanMessage
+from langchain.messages import (
+	AnyMessage, 
+	HumanMessage, 
+	SystemMessage,
+	ToolMessage
+)
 from langchain_openai.chat_models.base import OpenAIRateLimitError
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
@@ -8,12 +15,12 @@ from typing_extensions import TypedDict, Annotated
 from agent_harness.agents import AgentDefinition
 from agent_harness.models import create_model
 from agent_harness.runtime import RunContext, RunResult
+from agent_harness.tools import TOOL_REGISTRY
 
-import logging
 
 
 logger = logging.getLogger(__name__)
-
+logging.basicConfig(level=logging.INFO)
 
 class AgentState(TypedDict):
 	messages: Annotated[list[AnyMessage], add_messages]
@@ -24,8 +31,23 @@ class AgentState(TypedDict):
 class LangGraphRunner:
 
 	def build_graph(self, agent:AgentDefinition):
+		allowed_tools = {
+			name: TOOL_REGISTRY[name]
+			for name in agent.allowed_tools
+		}
+		tools = list(allowed_tools.values())		
+	
 		model = create_model(agent.model)
-
+		
+		if tools:
+			model = model.bind_tools(tools)
+		
+		def should_continue(state: AgentState):
+			last_message = state["messages"][-1]
+			if last_message.tool_calls:
+				return "tool_node"
+			return END
+			
 		async def call_model(state: AgentState):
 			response = await model.ainvoke(
 				[
@@ -38,11 +60,41 @@ class LangGraphRunner:
 				"messages": [response],
 				"llm_calls": state["llm_calls"] + 1,
 			}
+		
+		async def tool_node(state: AgentState):
+			"""Perform tool calls"""
+			result = []
+			for tool_call in state["messages"][-1].tool_calls:
+				tool = allowed_tools[tool_call["name"]]
+				observation = await tool.ainvoke(tool_call["args"])
+				logger.info(
+					"Tool executed: %s | args=%s | result=%s",
+					tool_call["name"],
+					tool_call["args"],
+					observation,
+				)
+				result.append(ToolMessage(
+						content=str(observation),
+						tool_call_id=tool_call["id"]
+					)
+				)
+			return {"messages": result}
 
 		builder = StateGraph(AgentState)
+		
 		builder.add_node(call_model)
 		builder.add_edge(START, "call_model")
-		builder.add_edge("call_model", END)
+		
+		if tools:
+			builder.add_node(tool_node)
+			builder.add_conditional_edges(
+				"call_model",
+				should_continue,
+			)
+			builder.add_edge("tool_node", "call_model")
+		else:
+			builder.add_edge("call_model", END)
+		
 		return builder.compile()
 
 	async def run(self,

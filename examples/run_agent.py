@@ -16,6 +16,7 @@ async def main():
 		),
 		# model="openai:gpt-4.1-mini",
 		model="openrouter:openai/gpt-4.1-mini",
+		allowed_tools=("lookup_artist",)
 	)
 
 	context = RunContext(
@@ -31,6 +32,15 @@ async def main():
 		context=context,
 	)
 
+	print(f"\nAgent: {agent.name}")
+	print(f"Status: {result.status}")
+	print(f"Response: {result.output}")
+	
+	result = await runner.run(
+                agent=agent,
+                message="Who is a rapper from Detroit? Who is a techno artist from Chicago?",
+                context=context,
+	)
 	print(f"\nAgent: {agent.name}")
 	print(f"Status: {result.status}")
 	print(f"Response: {result.output}")

@@ -8,6 +8,7 @@ from langchain.messages import (
 	ToolMessage
 )
 from langchain_openai.chat_models.base import OpenAIRateLimitError
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import StateGraph, START, END
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict, Annotated
@@ -29,6 +30,9 @@ class AgentState(TypedDict):
 
 
 class LangGraphRunner:
+
+	def __init__(self):
+		self.checkpointer = InMemorySaver()
 
 	def build_graph(self, agent:AgentDefinition):
 		allowed_tools = {
@@ -58,7 +62,7 @@ class LangGraphRunner:
 
 			return {
 				"messages": [response],
-				"llm_calls": state["llm_calls"] + 1,
+				"llm_calls": state.get("llm_calls", 0) + 1,
 			}
 		
 		async def tool_node(state: AgentState):
@@ -95,7 +99,7 @@ class LangGraphRunner:
 		else:
 			builder.add_edge("call_model", END)
 		
-		return builder.compile()
+		return builder.compile(checkpointer=self.checkpointer)
 
 	async def run(self,
 		      agent: AgentDefinition,
@@ -105,11 +109,19 @@ class LangGraphRunner:
 
 			try:
 				graph = self.build_graph(agent)
-
-				result = await graph.ainvoke({
-					"messages": [HumanMessage(content=message)],
-					"llm_calls": 0,
-				})
+				
+				config = {
+					"configurable": {
+						"thread_id": context.session_id,
+					}
+				}
+				
+				result = await graph.ainvoke(
+					{
+						"messages": [HumanMessage(content=message)]
+					},
+					config=config,
+				)
 
 				return RunResult(
 					output=str(result["messages"][-1].content),

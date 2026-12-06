@@ -40,3 +40,23 @@ class AgentRunner(Protocol):
 #message - the new input being processed
 #RunResult - what happened during the excution
 #AgentRunner - how the applicaiton requests agent execution
+
+
+12/6
+
+### Tool authorization
+
+Agents can only execute tools listed in `AgentDefinition.allowed_tools`.
+
+The runtime filters available tools before binding them to the model
+and uses the same allowlist during tool execution.
+
+Current limitation: If a model requests a tool when none are
+authorized, the graph may terminate with an unresolved tool call
+and report a successful run.
+
+Future improvement: Explicitly reject unauthorized tool requests
+and return a structured failure.
+
+
+

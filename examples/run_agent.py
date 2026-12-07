@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from agent_harness.agents import AgentDefinition
 from agent_harness.runtime import RunContext
 from agent_harness.langgraph_runner import LangGraphRunner
+from agent_harness.telemetry import configure_telemetry
 
 load_dotenv()
 
@@ -72,4 +73,5 @@ async def main():
 	print(f"Status: {result.status}")
 	print(f"Response: {result.output}")
 if __name__ == '__main__':
+	configure_telemetry()
 	asyncio.run(main())

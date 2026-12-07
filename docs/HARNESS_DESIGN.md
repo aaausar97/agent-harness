@@ -60,3 +60,19 @@ and return a structured failure.
 
 
 
+12/7
+
+### Observability
+
+OpenTelemetry instruments agent execution with three span types:
+- `agent.run`: Complete invocation
+- `agent.model`: Individual LLM request
+- `agent.tool`: Individual tool execution
+
+Application entry points configure the tracer provider.
+The reusable runner uses the OpenTelemetry tracing API.
+
+Prompts, API keys, and raw tool outputs are excluded from span attributes.
+
+Expected provider failures return failed RunResult objects.
+Unexpected runtime errors propagate to the caller.

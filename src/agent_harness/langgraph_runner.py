@@ -97,7 +97,10 @@ class LangGraphRunner:
 					observation = await tool.ainvoke(tool_call["args"])
 					agent_metrics.tool_counter.add(
 						1,
-						{"agent.name": agent.name},					
+						{
+							"agent.name": agent.name,
+							"tool.name": tool_call["name"]
+						},					
 					) # count attempted tool call
 					result.append(ToolMessage(
 							content=str(observation),

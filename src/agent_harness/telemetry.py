@@ -28,7 +28,7 @@ def configure_telemetry() -> TracerProvider:
 	
 	metric_reader = PeriodicExportingMetricReader(
 		ConsoleMetricExporter(),
-		export_interval_miliis=10000,
+		export_interval_millis=10000,
 	)
 	
 	meter_provider = MeterProvider(

@@ -89,8 +89,15 @@ def test_agent_run_metrics(monkeypatch, captured_metrics):
 		
 	assert recorded["agent.runs"].data.data_points[0].value == 1
 	assert recorded["agent.model.calls"].data.data_points[0].value == 2
-	assert recorded["agent.tool.calls"].data.data_points[0].value == 1
-
+	tool_points = recorded["agent.tool.calls"].data.data_points
+	
+	assert len(tool_points) == 1
+	assert tool_points[0].value == 1
+	assert tool_points[0].attributes == {
+		"agent.name": "metrics-test-agent",
+		"tool.name": "lookup_artist",
+	}
+	
 	duration = recorded["agent.run.duration"].data.data_points[0]
 
 	assert duration.count == 1

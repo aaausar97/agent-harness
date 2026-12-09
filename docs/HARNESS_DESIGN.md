@@ -76,3 +76,26 @@ Prompts, API keys, and raw tool outputs are excluded from span attributes.
 
 Expected provider failures return failed RunResult objects.
 Unexpected runtime errors propagate to the caller.
+
+12/8
+
+### Initial Reliability Objectives
+
+Measurement window: rolling 28 days.
+
+Availability SLI:
+Successful agent runs / total valid run attempts.
+Target: >=99%.
+
+Latency SLI:
+Runs completed successfully within 10 seconds /
+total valid run attempts.
+Target: >=95%.
+
+These are provisional development targets, not customer SLAs.
+
+Instrumentation:
+- agent.runs: run attempts by outcome
+- agent.run.duration: duration histogram
+- agent.model.calls: model invocation attempts
+- agent.tool.calls: tool execution attempts

@@ -14,12 +14,13 @@ from langgraph.graph.message import add_messages
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 from typing_extensions import TypedDict, Annotated
+from time import perf_counter
 
+from agent_harness import metrics as agent_metrics
 from agent_harness.agents import AgentDefinition
 from agent_harness.models import create_model
 from agent_harness.runtime import RunContext, RunResult
 from agent_harness.tools import TOOL_REGISTRY
-
 
 tracer = trace.get_tracer(__name__)
 
@@ -64,6 +65,11 @@ class LangGraphRunner:
 					len(state["messages"]),
 				)
 				
+				agent_metrics.model_counter.add(
+					1,
+					{"agent.name": agent.name},
+				) #track all attempted LLM calls
+				
 				response = await model.ainvoke(
 					[
 						SystemMessage(content=agent.instructions),
@@ -78,7 +84,7 @@ class LangGraphRunner:
 	
 				return {
 					"messages": [response],
-					"llm_calls": state.get("llm_calls", 0) + 1,
+					"llm_calls": state.get("llm_calls", 0) + 1, #succesful calls
 				}
 		
 		async def tool_node(state: AgentState):
@@ -89,6 +95,10 @@ class LangGraphRunner:
 				with tracer.start_as_current_span("agent.tool") as span:
 					span.set_attribute("tool.name", tool_call["name"])
 					observation = await tool.ainvoke(tool_call["args"])
+					agent_metrics.tool_counter.add(
+						1,
+						{"agent.name": agent.name},					
+					) # count attempted tool call
 					result.append(ToolMessage(
 							content=str(observation),
 							tool_call_id=tool_call["id"]
@@ -122,7 +132,9 @@ class LangGraphRunner:
 			with tracer.start_as_current_span("agent.run") as span:
 				span.set_attribute("agent.name", agent.name)
 				span.set_attribute("agent.run_id", context.run_id)
-
+				
+				started = perf_counter()
+				run_status = "failed" #default until successful execution
 				try:
 					graph = self.build_graph(agent)
 				
@@ -138,7 +150,9 @@ class LangGraphRunner:
 						},
 						config=config,
 					)
-
+					
+					run_status = "completed"
+					
 					return RunResult(
 						output=str(result["messages"][-1].content),
 						status="completed"
@@ -156,3 +170,19 @@ class LangGraphRunner:
 					# span.record_exception(err)
 					span.set_status(Status(StatusCode.ERROR, "Unexpected error during run."))	
 					raise
+				
+				finally:
+					attributes = {
+						"agent.name": agent.name,
+						"status": run_status,
+					}
+				
+					agent_metrics.run_counter.add(
+						1,
+						attributes,
+					)
+
+					agent_metrics.run_duration.record(
+						perf_counter() - started,
+						attributes,
+					)

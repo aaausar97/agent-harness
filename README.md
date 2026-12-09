@@ -33,4 +33,4 @@ uv run pytest
 
 [MIT](LICENSE)
 
-Agent Harness is built and maintained by [Sp!ke Studios](www.spikestudios.xyz).
+Agent Harness is built and maintained by [Sp!ke Studios](https://www.spikestudios.xyz).

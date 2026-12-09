@@ -1,0 +1,8 @@
+{"id":"artist-001","input":"Find a techno artist from Detroit.","expected":{"tool_name":"lookup_artist","tool_args":{"city":"Detroit","genre":"techno"},"answer_contains":["Juan Atkins"]},"tags":["tool_selection","tool_arguments"]}
+{"id":"artist-002","input":"Find a hip-hop artist from Detroit.","expected":{"tool_name":"lookup_artist","tool_args":{"city":"Detroit","genre":"hip-hop"},"answer_contains":["Danny Brown"]},"tags":["tool_selection","tool_arguments"]}
+{"id":"artist-003","input":"Find a techno artist from Chicago.","expected":{"tool_name":"lookup_artist","tool_args":{"city":"Chicago","genre":"techno"},"answer_contains":["DJ Pierre"]},"tags":["tool_selection","tool_arguments"]}
+{"id":"artist-004","input":"What is 2 + 2?","expected":{"tool_name":null,"tool_args":null,"answer_contains":["4"]},"tags":["no_tool_needed"]}
+{"id":"artist-005","input":"What is the golden age of hip-hop?. What are the respective silver and bronze ages?", "expected":{"tool_name":null,"tool_args":null,"answer_contains":["1980s", "1990s"]},"tags":["no_tool_needed"]}
+{"id":"artist-006","input":"Is Eminem from Detroit?","expected":{"tool_name":null,"tool_args":null,"answer_contains":["yes"]},"tags":["no_tool_needed"]}
+{"id":"artist-007","input":"Is Kanye from Chicago? Lookup other artists from Chicago.","expected":{"tool_name":"lookup_artist","tool_args":{"city":"Chicago","genre":"hip-hop"},"answer_contains":["Kanye West"]},"tags":["tool_selection", "tool_arguments"]}
+{"id":"artist-008","input":"Find me an artist.","expected":{"tool_name":null,"tool_args":null,"answer_contains":[]},"tags":["clarification_needed"]}

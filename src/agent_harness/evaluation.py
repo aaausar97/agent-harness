@@ -1,4 +1,5 @@
 import json
+import uuid
 from pathlib import Path
 from pydantic import BaseModel, ValidationError, Field
 
@@ -9,6 +10,22 @@ class EvalCase(BaseModel):
 	expected: dict
 	tags: list[str]
 
+class GradeResult(BaseModel):
+	case_id: str
+	passed: bool
+	tool_selection_passed: bool
+	tool_arguments_passed: bool
+	answer_passed: bool
+
+
+def normalize_args(args: dict | None) -> dict | None:
+	if args is None:
+		return None
+	
+	return {
+		key: value.casefold() if isinstance(value, str) else value
+		for key, value in args.items()
+	}
 
 def load_dataset(path: Path) -> list[EvalCase]:
 	cases = []
@@ -40,3 +57,39 @@ def load_dataset(path: Path) -> list[EvalCase]:
 			cases.append(case)
 		
 	return cases
+
+
+def grade_case(
+	case: EvalCase,
+	actual_tool_name: str | None,
+	actual_tool_args: dict | None,
+	actual_answer: str,
+) -> GradeResult:
+	
+	tool_selection_passed = (
+		case.expected["tool_name"] == actual_tool_name
+	)
+
+	tool_arguments_passed = (
+		normalize_args(case.expected["tool_args"]) 
+		== normalize_args(actual_tool_args)
+	)
+
+	answer_passed = all(
+		answer.lower() in actual_answer.lower()
+		for answer in case.expected["answer_contains"]
+	)
+
+	passed = (
+		answer_passed 
+		and tool_selection_passed 
+		and tool_arguments_passed
+	)
+
+	return GradeResult(
+		case_id=case.id,
+		passed=passed,
+		tool_selection_passed=tool_selection_passed,
+		tool_arguments_passed=tool_arguments_passed,
+		answer_passed=answer_passed,
+	)

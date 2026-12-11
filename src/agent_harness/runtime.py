@@ -3,6 +3,12 @@ from typing import Any, Protocol
 from agent_harness.agents import AgentDefinition
 
 
+@dataclass(frozen=True)
+class ToolCallRecord:
+	name: str
+	args: dict[str, Any]
+
+
 @dataclass
 class RunContext:
 	run_id: str
@@ -14,6 +20,7 @@ class RunContext:
 class RunResult:
 	output: str
 	status: str
+	tool_calls: list[ToolCallRecord] = field(default_factory=list)
 
 
 class AgentRunner(Protocol):

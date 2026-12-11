@@ -104,6 +104,14 @@ def test_tool_routing(runner):
 		
 		assert result.status == "completed"
 		assert "Juan Atkins" in result.output
+		assert len(result.tool_calls) == 1
+
+		assert result.tool_calls[0].name == "lookup_artist"
+		assert result.tool_calls[0].args == {
+			"city": "Detroit",
+			"genre": "techno",
+		}
+
 		
 		graph = runner.build_graph(agent)
 

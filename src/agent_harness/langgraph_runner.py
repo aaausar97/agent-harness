@@ -2,10 +2,11 @@ import logging
 
 from langchain.chat_models import init_chat_model
 from langchain.messages import (
+	AIMessage,
 	AnyMessage, 
 	HumanMessage, 
 	SystemMessage,
-	ToolMessage
+	ToolMessage,
 )
 from langchain_openai.chat_models.base import OpenAIRateLimitError
 from langgraph.checkpoint.memory import InMemorySaver
@@ -19,7 +20,7 @@ from time import perf_counter
 from agent_harness import metrics as agent_metrics
 from agent_harness.agents import AgentDefinition
 from agent_harness.models import create_model
-from agent_harness.runtime import RunContext, RunResult
+from agent_harness.runtime import RunContext, RunResult, ToolCallRecord
 from agent_harness.tools import TOOL_REGISTRY
 
 tracer = trace.get_tracer(__name__)
@@ -154,12 +155,24 @@ class LangGraphRunner:
 						config=config,
 					)
 					
+					tool_calls = [
+						ToolCallRecord(
+							name=tool_call["name"],
+							args=tool_call["args"],
+						)
+						for message in result["messages"]
+						if isinstance(message, AIMessage)
+						for tool_call in message.tool_calls
+					]
+
 					run_status = "completed"
-					
+						
 					return RunResult(
 						output=str(result["messages"][-1].content),
-						status="completed"
+						status="completed",
+						tool_calls=tool_calls,
 					)
+		
 				except OpenAIRateLimitError as err:
 					logger.warning(F"Model provider rate limit/quote error: {err}")
 					span.record_exception(err)

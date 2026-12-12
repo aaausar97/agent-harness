@@ -1,8 +1,10 @@
 import json
+import logging
 import uuid
 from collections import Counter
 from pathlib import Path
 from pydantic import BaseModel, ValidationError, Field
+from time import perf_counter
 from typing import Literal
 
 from agent_harness.agents import AgentDefinition
@@ -11,6 +13,9 @@ from agent_harness.runtime import (
 	RunContext, 
 	ToolCallRecord,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class ExpectedToolCall(BaseModel):
@@ -41,6 +46,37 @@ class GradeResult(BaseModel):
 	tool_budget_passed: bool = True
 	tool_call_count: int = 0
 	answer_passed: bool
+	
+	execution_status: Literal[
+		"completed", "failed", "error",
+	] = "completed"
+	
+	error: str | None = None
+
+	
+class EvaluationReport(BaseModel):
+	experiment_id: str
+	agent_name: str
+	model: str
+	dataset_name: str
+	
+	total_cases: int
+	passed_cases: int
+	failed_cases: int
+	
+	pass_rate: float
+	tool_selection_rate: float
+	tool_arguments_rate: float
+	trajectory_pass_rate: float
+	tool_budget_pass_rate: float
+	answer_pass_rate: float
+	
+	duration_seconds: float
+	
+	results: list[GradeResult]
+	
+	execution_error_cases: int
+	execution_success_rate: float
 
 
 def normalize_args(value):
@@ -177,14 +213,33 @@ async def evaluate_case(
 		run_id=str(uuid.uuid4()),
 		session_id=str(uuid.uuid4()),
 	)
-
-	result = await runner.run(
-		agent=agent,
-		message=case.input,
-		context=context,
-	)
+	try:
+		result = await runner.run(
+			agent=agent,
+			message=case.input,
+			context=context,
+		)
+	except Exception as err:
+		logger.exception(
+			F"Execution error | case_id={case.id} | run_id={context.run_id}"
+		)
+		return GradeResult(
+			case_id=case.id,
+			passed=False,
+			tool_selection_passed=False,
+			tool_arguments_passed=False,
+			trajectory_passed=False,
+			tool_budget_passed=False,
+			tool_call_count=0,
+			answer_passed=False,
+			execution_status="error",
+			error=type(err).__name__
+		)
 
 	if result.status != "completed":
+		logger.warning(
+			F"Execution unsuccessful | case_id={case.id} | run_id={context.run_id}"
+		)
 		tool_call_count = len(result.tool_calls)
 		return GradeResult(
 			case_id=case.id,
@@ -192,17 +247,137 @@ async def evaluate_case(
 			tool_selection_passed=False,
 			tool_arguments_passed=False,
 			trajectory_passed=False,
-			tool_budget_passed=(
-				tool_call_count <= case.expected.max_tool_calls
-			),
+			tool_budget_passed=False,
 			tool_call_count=tool_call_count,
 			answer_passed=False,
+			execution_status="failed",
+			error="Agent execution unsuccessful",
 		)
-	
-	tool_call_count = len(result.tool_calls)
 	
 	return grade_case(
 		case=case,
 		actual_tool_calls=result.tool_calls,
 		actual_answer=result.output,
 	)
+
+
+async def evaluate_dataset(
+	runner: AgentRunner,
+	agent: AgentDefinition,
+	cases: list[EvalCase],
+	dataset_name: str,
+) -> EvaluationReport:
+	
+	if not cases:
+		raise ValueError("Cannot evaluate an empty dataset")
+
+	experiment_id = str(uuid.uuid4())
+	grade_results = []
+	total_cases = len(cases)
+	
+	logger.info(
+		"Experiment started: | id=%s | agent=%s | model=%s | cases=%d",
+		experiment_id,
+		agent.name,
+		agent.model,
+		total_cases,
+	)
+
+	start_time = perf_counter()
+
+	for index, case in enumerate(cases, start=1):
+		logger.info(
+			"Evaluating case %d/%d | case_id=%s",
+			index,
+			total_cases,
+			case.id,
+		) 
+		
+		grade = await evaluate_case(
+			runner=runner,
+			agent=agent,
+			case=case,
+		)
+		
+		grade_results.append(grade)
+		
+		logger.info(
+			"Case evaluated | case_id=%s | passed=%s | status=%s",
+			case.id,
+			grade.passed,
+			grade.execution_status,
+		)
+	
+	passed_cases = sum(
+		grade.passed
+		for grade in grade_results
+	)
+	
+	pass_rate = passed_cases / total_cases
+
+	tool_selection_rate = sum (
+		grade.tool_selection_passed
+		for grade in grade_results
+	) / total_cases
+
+	tool_arguments_rate = sum (
+		grade.tool_arguments_passed
+		for grade in grade_results
+	) / total_cases
+
+	trajectory_pass_rate = sum (
+		grade.trajectory_passed
+		for grade in grade_results
+	) / total_cases
+
+	tool_budget_pass_rate = sum (
+		grade.tool_budget_passed
+		for grade in grade_results
+	) / total_cases
+
+	answer_pass_rate = sum (
+		grade.answer_passed
+		for grade in grade_results
+	) / total_cases
+	
+	failed_cases = total_cases - passed_cases
+	
+	execution_error_cases = sum(
+		grade.execution_status != "completed"
+		for grade in grade_results
+	)
+
+	execution_success_rate = (
+		total_cases - execution_error_cases
+	) / total_cases
+	
+	duration_seconds = (
+		perf_counter() - start_time
+	)
+	
+	logger.info(
+		"Experiment completed | id=%s | pass_rate=%.2f%% | duraation=%.2fs",
+		experiment_id,
+		pass_rate * 100,
+		duration_seconds,
+	)
+		
+	return EvaluationReport(
+		experiment_id=experiment_id,
+		agent_name=agent.name,
+		model=agent.model,
+		dataset_name=dataset_name,
+		total_cases=total_cases,
+		passed_cases=passed_cases,
+		failed_cases=failed_cases,
+		pass_rate=pass_rate,
+		tool_selection_rate=tool_selection_rate,
+		tool_arguments_rate=tool_arguments_rate,
+		trajectory_pass_rate=trajectory_pass_rate,
+		tool_budget_pass_rate=tool_budget_pass_rate,
+		answer_pass_rate=answer_pass_rate,
+		duration_seconds=duration_seconds,
+		results=grade_results,
+		execution_error_cases=execution_error_cases,
+		execution_success_rate=execution_success_rate
+	)	

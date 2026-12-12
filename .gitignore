@@ -25,3 +25,6 @@ venv/
 # Editors
 .vscode/
 .idea/
+
+# Eval Reports
+evals/reports/

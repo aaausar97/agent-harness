@@ -24,10 +24,7 @@ from agent_harness.runtime import RunContext, RunResult, ToolCallRecord
 from agent_harness.tools import TOOL_REGISTRY
 
 tracer = trace.get_tracer(__name__)
-
-
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO)
 
 class AgentState(TypedDict):
 	messages: Annotated[list[AnyMessage], add_messages]

@@ -1,16 +1,45 @@
+import asyncio
 import json
 import pytest
 from pathlib import Path
 
+from agent_harness.agents import AgentDefinition
 from agent_harness.evaluation import (
 	load_dataset,
 	EvalCase,
 	grade_case,
+	evaluate_dataset,
 )
-from agent_harness.runtime import ToolCallRecord
+from agent_harness.runtime import (
+	RunContext,
+	RunResult,
+	ToolCallRecord,
+)
 
 
-@pytest.fixture()
+class FakeRunner:
+	def __init__(
+		self,
+		responses: dict[str, RunResult | Exception],
+	):
+		self.responses = responses
+		self.contexts: list[RunContext] = []
+	
+	
+	async def run(
+		self,
+		agent: AgentDefinition,
+		message: str,
+		context: RunContext,
+	) -> RunResult:
+		self.contexts.append(context)
+		response = self.responses[message]
+		if isinstance(response, Exception):
+			raise response
+		return response
+
+
+@pytest.fixture
 def case():
 	return EvalCase(
 		id="artist-001",
@@ -32,7 +61,7 @@ def case():
 		tags=["tool_selection"],
 	)
 
-@pytest.fixture()
+@pytest.fixture
 def valid_case():
 	valid_case = {
 		"id": "test-001",
@@ -46,7 +75,7 @@ def valid_case():
 	}
 	return valid_case
 
-@pytest.fixture()
+@pytest.fixture
 def multi_tool_case():
 	return EvalCase(
 		id="multi-tool-test",
@@ -69,6 +98,70 @@ def multi_tool_case():
 		tags=["trajectory"]
 	)
 
+@pytest.fixture
+def eval_agent():
+	return AgentDefinition(
+		name="evaluation-test-agent",
+		instructions="you are a test agent.",
+		model="test-model",
+		allowed_tools=("lookup_artist",),
+	)
+
+@pytest.fixture
+def eval_cases():
+	return [
+		EvalCase(
+			id="case-001",
+			input="Find a Detroit techno artist.",
+			expected={
+				"tool_calls": [
+					{
+						"name": "lookup_artist",
+						"args": {
+							"city": "Detroit",
+							"genre": "techno",
+						},
+					}
+				],
+				"answer_contains": ["Juan Atkins"],
+				"max_tool_calls": 1,
+			},
+			tags=["tool_selection"],
+		),
+		EvalCase(
+			id="case-002",
+			input="What is 2 + 2?",
+			expected={
+				"tool_calls": [],
+				"answer_contains": ["4"],
+				"max_tool_calls": 0,
+			},
+			tags=["no_tool_needed"],
+		),
+	]
+
+@pytest.fixture
+def successful_responses():
+	return {
+		"Find a Detroit techno artist.": RunResult(
+			output="Juan Atkins",
+			status="completed",
+			tool_calls=[
+				ToolCallRecord(
+					name="lookup_artist",
+					args={
+						"city": "Detroit",
+						"genre": "techno",
+					}
+				)
+			],
+		),
+		"What is 2 + 2?": RunResult(
+			output="4",
+			status="completed",
+			tool_calls=[],
+		),
+	}
 
 def test_load_valid_dataset():
 	path = Path("evals/datasets/artist_lookup_v1.jsonl")
@@ -241,7 +334,6 @@ def test_duplicate_tool_calls(multi_tool_case):
 	assert result.tool_call_count == 3
 	assert result.passed is False
 
-
 def test_redorded_argument_keys(multi_tool_case):
 	actual_calls = [
 		ToolCallRecord(
@@ -287,7 +379,6 @@ def test_redorded_test_calls(multi_tool_case):
 	assert result.tool_selection_passed is True
 	assert result.tool_arguments_passed is False
 	assert result.passed is False
-
 
 @pytest.mark.parametrize(
 	"genres,should_pass",
@@ -343,3 +434,208 @@ def test_nested_argument_normalization(genres, should_pass):
 	assert result.tool_arguments_passed is should_pass
 	assert result.trajectory_passed is should_pass
 	assert result.passed is should_pass
+
+def test_evaluate_dataset_all_pass(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	runner = FakeRunner(successful_responses)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+		)
+	)
+
+	assert report.total_cases == 2
+	assert report.passed_cases == 2
+	assert report.failed_cases == 0
+	assert report.execution_error_cases == 0
+	
+	assert report.pass_rate == 1.0
+	assert report.tool_selection_rate == 1.0
+	assert report.tool_arguments_rate == 1.0
+	assert report.trajectory_pass_rate == 1.0
+	assert report.tool_budget_pass_rate == 1.0
+	assert report.answer_pass_rate == 1.0
+	assert report.execution_success_rate == 1.0
+
+	assert len(report.results) == 2
+	assert report.duration_seconds > 0
+
+	assert report.agent_name == eval_agent.name
+	assert report.model == eval_agent.model
+	assert report.dataset_name == "test-dataset"
+
+def test_evaluate_dataset_partial_failure(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	successful_responses["What is 2 + 2?"] = RunResult(
+		output="5",
+		status="completed",
+		tool_calls=[],
+	)
+	
+	runner = FakeRunner(successful_responses)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+		)
+	)
+
+	assert report.total_cases == 2
+	assert report.passed_cases == 1
+	assert report.failed_cases == 1
+
+	assert report.pass_rate == 0.5
+	assert report.answer_pass_rate == 0.5
+	assert report.tool_selection_rate == 1.0
+	assert report.tool_arguments_rate == 1.0
+	assert report.trajectory_pass_rate == 1.0
+	assert report.tool_budget_pass_rate == 1.0
+	
+	assert report.execution_error_cases == 0
+	assert report.execution_success_rate == 1.0
+
+	assert report.results[0].passed is True
+	assert report.results[1].passed is False
+	assert report.results[1].execution_status == "completed"
+	
+def test_evaluate_dataset_empty(eval_agent):
+	runner = FakeRunner({})
+	
+	with pytest.raises(ValueError, match="empty dataset"):
+		asyncio.run(
+			evaluate_dataset(
+				runner=runner,
+				agent=eval_agent,
+				cases=[],
+				dataset_name="empty-dataset",
+			)
+		)
+	
+	assert len(runner.contexts) == 0
+
+def test_evaluate_dataset_session_isolation(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	runner = FakeRunner(successful_responses)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+		)
+	)
+
+	assert report.passed_cases == 2
+	assert len(runner.contexts) == 2
+	
+	session_ids = {
+		context.session_id
+		for context in runner.contexts
+	}
+	
+	run_ids = {
+		context.run_id
+		for context in runner.contexts
+	}
+
+	assert len(session_ids) == 2
+	assert len(run_ids) == 2
+
+def test_evaluate_dataset_failed_run(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	successful_responses[
+		"Find a Detroit techno artist."
+	] = RunResult(
+		output="Provider unavailable",
+		status="failed",
+		tool_calls=[],
+	)
+	
+	runner = FakeRunner(successful_responses)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+		)
+	)
+
+	assert report.total_cases == 2
+	assert report.passed_cases == 1
+	assert report.failed_cases == 1
+	assert report.pass_rate == 0.5
+	
+	assert report.execution_error_cases == 1
+	assert report.execution_success_rate == 0.5
+	
+	failed_result = report.results[0]
+
+	assert failed_result.passed is False
+	assert failed_result.execution_status == "failed"
+	assert failed_result.error == "Agent execution unsuccessful"
+	
+	assert report.results[1].passed is True
+	assert len(runner.contexts) == 2
+
+def test_evaluate_dataset_execution_error(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+	caplog,
+):
+	successful_responses[
+		"Find a Detroit techno artist."
+	] = RuntimeError("Simulated provider failure")
+
+	runner = FakeRunner(successful_responses)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+		)
+	)
+
+	assert report.total_cases == 2
+	assert report.passed_cases == 1
+	assert report.failed_cases == 1
+	assert report.pass_rate == 0.5
+	
+	assert report.execution_error_cases == 1
+	assert report.execution_success_rate == 0.5
+
+	failed_result = report.results[0]
+
+	assert failed_result.execution_status == "error"
+	assert failed_result.error == "RuntimeError"
+	assert failed_result.passed is False
+
+	assert report.results[1].passed is True
+	assert len(runner.contexts) == 2
+	
+	assert "Simulated provider failure" in caplog.text
+	assert "case-001" in caplog.text

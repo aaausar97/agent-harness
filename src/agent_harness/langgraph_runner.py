@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from time import perf_counter
 from typing import Annotated
@@ -20,7 +21,13 @@ from typing_extensions import TypedDict
 from agent_harness import metrics as agent_metrics
 from agent_harness.agents import AgentDefinition
 from agent_harness.models import create_model
-from agent_harness.runtime import RunContext, RunResult, ToolCallRecord
+from agent_harness.runtime import (
+    ExecutionLimitExceeded,
+    ExecutionPolicy,
+    RunContext,
+    RunResult,
+    ToolCallRecord,
+)
 from agent_harness.tools import TOOL_REGISTRY
 
 tracer = trace.get_tracer(__name__)
@@ -33,10 +40,14 @@ class AgentState(TypedDict):
 
 
 class LangGraphRunner:
-    def __init__(self):
+    def __init__(self, policy: ExecutionPolicy | None = None):
         self.checkpointer = InMemorySaver()
+        self.policy = policy or ExecutionPolicy()
 
     def build_graph(self, agent: AgentDefinition):
+        model_call_count = 0
+        tool_call_count = 0
+
         allowed_tools = {name: TOOL_REGISTRY[name] for name in agent.allowed_tools}
         tools = list(allowed_tools.values())
 
@@ -52,6 +63,13 @@ class LangGraphRunner:
             return END
 
         async def call_model(state: AgentState):
+            nonlocal model_call_count
+
+            if model_call_count >= self.policy.max_model_calls:
+                raise ExecutionLimitExceeded("Maximum model calls exeeded")
+
+            model_call_count += 1
+
             with tracer.start_as_current_span("agent.model") as span:
                 span.set_attribute("agent.model_id", agent.model)
                 span.set_attribute(
@@ -83,8 +101,15 @@ class LangGraphRunner:
 
         async def tool_node(state: AgentState):
             """Perform tool calls"""
+            nonlocal tool_call_count
+            tool_calls = state["messages"][-1].tool_calls
+            if tool_call_count + len(tool_calls) > self.policy.max_tool_calls:
+                raise ExecutionLimitExceeded("Maximum tool calls exceeded")
+
+            tool_call_count += len(tool_calls)
+
             result = []
-            for tool_call in state["messages"][-1].tool_calls:
+            for tool_call in tool_calls:
                 tool = allowed_tools[tool_call["name"]]
                 with tracer.start_as_current_span("agent.tool") as span:
                     span.set_attribute("tool.name", tool_call["name"])
@@ -139,10 +164,11 @@ class LangGraphRunner:
                     }
                 }
 
-                result = await graph.ainvoke(
-                    {"messages": [HumanMessage(content=message)]},
-                    config=config,
-                )
+                async with asyncio.timeout(self.policy.timeout_seconds):
+                    result = await graph.ainvoke(
+                        {"messages": [HumanMessage(content=message)]},
+                        config=config,
+                    )
 
                 tool_calls = [
                     ToolCallRecord(
@@ -168,6 +194,36 @@ class LangGraphRunner:
                 span.set_status(Status(StatusCode.ERROR, "Model provider rate limit"))
                 return RunResult(
                     output="Model provider temporarily unavailable",
+                    status="failed",
+                )
+            except ExecutionLimitExceeded as err:
+                logger.warning(
+                    "Execution limit exceeded | agent=%s | run_id=%s | reason=%s",
+                    agent.name,
+                    context.run_id,
+                    err,
+                )
+
+                span.record_exception(err)
+                span.set_status(Status(StatusCode.ERROR, str(err)))
+
+                return RunResult(
+                    output=str(err),
+                    status="failed",
+                )
+            except TimeoutError as err:
+                logger.warning(
+                    "Execution timeout | agent=%s | run_id=%s | timeout=%s",
+                    agent.name,
+                    context.run_id,
+                    self.policy.timeout_seconds,
+                )
+
+                span.record_exception(err)
+                span.set_status(Status(StatusCode.ERROR, "Execution timeout"))
+
+                return RunResult(
+                    output="Agent execution timed out.",
                     status="failed",
                 )
             except Exception as err:

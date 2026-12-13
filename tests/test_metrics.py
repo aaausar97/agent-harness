@@ -4,11 +4,11 @@ import uuid
 import pytest
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-from test_runner import FakeModel
 
 from agent_harness import metrics as agent_metrics
 from agent_harness.agents import AgentDefinition
 from agent_harness.langgraph_runner import LangGraphRunner, RunContext
+from tests.fakes import FakeModel
 
 
 @pytest.fixture

@@ -3,12 +3,12 @@ import uuid
 from unittest.mock import AsyncMock
 
 import pytest
-from langchain.messages import AIMessage
 
 from agent_harness.agents import AgentDefinition
 from agent_harness.langgraph_runner import LangGraphRunner
 from agent_harness.runtime import ExecutionPolicy
 from agent_harness.tools import TOOL_REGISTRY
+from tests.fakes import LoopingModel, SlowModel
 
 
 @pytest.fixture
@@ -19,42 +19,6 @@ def agent():
         model="test-model",
         allowed_tools=("lookup_artist",),
     )
-
-
-class SlowModel:
-    def bind_tools(self, tools):
-        return self
-
-    async def ainvoke(self, messages):
-        await asyncio.sleep(10)
-        raise AssertionError("Timeout did not trigger")
-
-
-class LoopingModel:
-    def __init__(self, calls_per_response=1):
-        self.calls = 0
-        self.calls_per_response = calls_per_response
-
-    def bind_tools(self, tools):
-        return self
-
-    async def ainvoke(self, messages):
-        self.calls += 1
-
-        return AIMessage(
-            content="",
-            tool_calls=[
-                {
-                    "name": "lookup_artist",
-                    "args": {
-                        "city": "Detroit",
-                        "genre": "techno",
-                    },
-                    "id": str(uuid.uuid4()),
-                }
-                for _ in range(self.calls_per_response)
-            ],
-        )
 
 
 @pytest.mark.parametrize(

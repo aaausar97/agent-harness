@@ -6,11 +6,11 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
-from test_runner import FakeModel
 
 from agent_harness.agents import AgentDefinition
 from agent_harness.langgraph_runner import LangGraphRunner
 from agent_harness.runtime import RunContext
+from tests.fakes import FailingModel, FakeModel
 
 
 @pytest.fixture
@@ -89,11 +89,6 @@ def test_tool_execution_trace(traced_runner, telemetry):
 
 
 def test_model_failure_trace(monkeypatch, telemetry):
-
-    class FailingModel(FakeModel):
-        async def ainvoke(self, messages):
-            raise RuntimeError("Simulated provider failure")
-
     monkeypatch.setattr(
         "agent_harness.langgraph_runner.create_model", lambda model_id: FailingModel()
     )

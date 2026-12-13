@@ -3,53 +3,12 @@ import uuid
 
 import pytest
 from langchain_core.messages import (
-    AIMessage,
-    HumanMessage,
     ToolMessage,
 )
 
 from agent_harness.agents import AgentDefinition
 from agent_harness.langgraph_runner import LangGraphRunner
-from agent_harness.runtime import RunContext
-
-
-class FakeModel:
-    def bind_tools(self, tools):
-        self.tools = tools
-        return self
-
-    async def ainvoke(self, messages):
-        last = messages[-1]
-
-        if isinstance(last, ToolMessage):
-            return AIMessage(content=f"Tool returened: {last.content}")
-
-        if isinstance(last, HumanMessage) and "lookup" in last.content.lower():
-            return AIMessage(
-                content="",
-                tool_calls=[
-                    {
-                        "name": "lookup_artist",
-                        "args": {
-                            "city": "Detroit",
-                            "genre": "techno",
-                        },
-                        "id": "test-tool-call-1",
-                        "type": "tool_call",
-                    }
-                ],
-            )
-
-        remembered = any(
-            isinstance(msg, HumanMessage)
-            and "favorite genre is techno" in msg.content.lower()
-            for msg in messages[:-1]
-        )
-
-        if "remember" in last.content.lower():
-            return AIMessage(content="techno" if remembered else "unknown")
-
-        return AIMessage(content="OK")
+from tests.fakes import FakeModel
 
 
 def make_agent():
@@ -70,13 +29,6 @@ def make_restricted_agent():
     )
 
 
-def make_context(session_id):
-    return RunContext(
-        run_id=str(uuid.uuid4()),
-        session_id=session_id,
-    )
-
-
 @pytest.fixture
 def runner(monkeypatch):
     monkeypatch.setattr(
@@ -87,7 +39,7 @@ def runner(monkeypatch):
     return LangGraphRunner()
 
 
-def test_tool_routing(runner):
+def test_tool_routing(runner, make_context):
 
     async def exercise():
         agent = make_agent()
@@ -131,7 +83,7 @@ def test_tool_routing(runner):
     asyncio.run(exercise())
 
 
-def test_session_memory_isolation(runner):
+def test_session_memory_isolation(runner, make_context):
 
     async def excercise():
         agent = make_agent()
@@ -163,7 +115,7 @@ def test_session_memory_isolation(runner):
     asyncio.run(excercise())
 
 
-def test_unauthorized_tool_cannot_execute(runner):
+def test_unauthorized_tool_cannot_execute(runner, make_context):
     async def exercise():
         agent = make_restricted_agent()
         session_id = str(uuid.uuid4())

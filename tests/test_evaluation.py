@@ -11,56 +11,15 @@ from agent_harness.evaluation import (
     grade_case,
     load_dataset,
 )
-from agent_harness.judges import JudgeResult
 from agent_harness.runtime import (
-    RunContext,
     RunResult,
     ToolCallRecord,
 )
-
-
-class FakeRunner:
-    def __init__(
-        self,
-        responses: dict[str, RunResult | Exception],
-    ):
-        self.responses = responses
-        self.contexts: list[RunContext] = []
-
-    async def run(
-        self,
-        agent: AgentDefinition,
-        message: str,
-        context: RunContext,
-    ) -> RunResult:
-        self.contexts.append(context)
-        response = self.responses[message]
-        if isinstance(response, Exception):
-            raise response
-        return response
-
-
-class FakeJudge:
-    def __init__(self, score: int = 5):
-        self.score = score
-        self.calls = []
-
-    async def judge(
-        self,
-        question: str,
-        answer: str,
-        rubric: str,
-    ) -> JudgeResult:
-
-        self.calls.append(
-            {
-                "question": question,
-                "answer": answer,
-                "rubric": rubric,
-            }
-        )
-
-        return JudgeResult(score=self.score, reasoning="Simulated eval result.")
+from tests.fakes import (
+    FailingJudge,
+    FakeJudge,
+    FakeRunner,
+)
 
 
 @pytest.fixture
@@ -776,15 +735,6 @@ def test_judge_executon_error(
     eval_cases,
     successful_responses,
 ):
-    class FailingJudge:
-        async def judge(
-            self,
-            question: str,
-            answer: str,
-            rubric: str,
-        ) -> JudgeResult:
-            raise RuntimeError("Simulated judge failure")
-
     eval_cases[1].expected.judge_rubric = "The answer must directly answer as four."
 
     runner = FakeRunner(successful_responses)

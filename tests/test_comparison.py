@@ -43,26 +43,21 @@ def make_report(
         total_cases=total,
         passed_cases=passed,
         failed_cases=total - passed,
-
         pass_rate=passed / total,
         tool_selection_rate=1.0,
         tool_arguments_rate=1.0,
         trajectory_pass_rate=1.0,
         tool_budget_pass_rate=1.0,
         answer_pass_rate=passed / total,
-
         duration_seconds=duration_seconds,
-
         execution_error_cases=0,
         execution_success_rate=1.0,
-
         judge_requested_cases=0,
         judged_cases=0,
         judge_passed_cases=0,
         judge_error_cases=0,
         judge_pass_rate=None,
         judge_average_score=None,
-
         results=results,
     )
 
@@ -137,9 +132,7 @@ def test_compare_reports_regression(baseline):
 
 
 def test_compare_reports_different_datasets(baseline):
-    candidate = baseline.model_copy(
-        update={"dataset_name": "different-dataset"}
-    )
+    candidate = baseline.model_copy(update={"dataset_name": "different-dataset"})
 
     with pytest.raises(ValueError, match="different datasets"):
         compare_reports(baseline, candidate)

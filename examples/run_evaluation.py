@@ -10,9 +10,12 @@ from agent_harness.evaluation import (
 	load_dataset,
 	evaluate_dataset,
 )
+from agent_harness.judges import LLMJudge
 from agent_harness.langgraph_runner import LangGraphRunner
 from agent_harness.telemetry import configure_telemetry
 
+
+load_dotenv()
 
 logging.basicConfig(
 	level=logging.INFO,
@@ -34,16 +37,19 @@ async def main():
 	
 	runner = LangGraphRunner()
 	
-	experiment_id = str(uuid.uuid4())
+	dataset_path = Path("evals/datasets/artist_lookup_v2.jsonl")
+	eval_cases = load_dataset(dataset_path)
 	
-	path = Path("evals/datasets/artist_lookup_v1.jsonl")
-	eval_cases = load_dataset(path)
+	judge = LLMJudge(
+		model_id="openrouter:openrouter/free"
+	)
 	
 	report = await evaluate_dataset(
 		runner=runner,
 		agent=agent,
 		cases=eval_cases,
-		dataset_name="artist-lookup-v1",
+		dataset_name=dataset_path.stem,
+		judge=judge
 	)
 	
 	json_report = report.model_dump_json(indent=2)
@@ -56,11 +62,11 @@ async def main():
 	failed_result_ids = [
 		failed_result.case_id
 		for failed_result in report.results
-		if failed_result.execution_status != "completed"
+		if not failed_result.passed
 	]
 	print(F"Failed cases:\n" + "\n".join(failed_result_ids))
 	
-	path_to_save = F"evals/reports/{experiment_id}.json"
+	path_to_save = F"evals/reports/{report.experiment_id}.json"
 	Path(path_to_save).write_text(json_report, encoding="utf-8")
 	print("Report saved to:\n" + path_to_save)
 

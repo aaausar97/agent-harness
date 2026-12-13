@@ -8,6 +8,10 @@ from time import perf_counter
 from typing import Literal
 
 from agent_harness.agents import AgentDefinition
+from agent_harness.judges import (
+	AnswerJudge,
+	JudgeResult,
+)
 from agent_harness.runtime import (
 	AgentRunner, 
 	RunContext, 
@@ -28,7 +32,7 @@ class ExpectedResult(BaseModel):
 	answer_contains: list[str]
 	max_tool_calls: int = Field(ge=0)
 	trajectory: Literal["exact", "unordered"] = "exact"
-	
+	judge_rubric: str | None = None
 
 class EvalCase(BaseModel):
 	id: str = Field(min_length=1)
@@ -46,6 +50,15 @@ class GradeResult(BaseModel):
 	tool_budget_passed: bool = True
 	tool_call_count: int = 0
 	answer_passed: bool
+	
+	actual_answer: str | None = None
+	actual_tool_calls: list[ToolCallRecord] = Field(
+		default_factory=list
+	)
+	run_id: str | None = None	
+		
+	judge_result: JudgeResult | None = None
+	judge_error: str | None = None
 	
 	execution_status: Literal[
 		"completed", "failed", "error",
@@ -70,6 +83,13 @@ class EvaluationReport(BaseModel):
 	trajectory_pass_rate: float
 	tool_budget_pass_rate: float
 	answer_pass_rate: float
+	
+	judge_requested_cases: int = 0
+	judged_cases: int = 0
+	judge_passed_cases: int = 0
+	judge_error_cases: int = 0
+	judge_pass_rate: float | None = None
+	judge_average_score: float | None = None
 	
 	duration_seconds: float
 	
@@ -201,6 +221,8 @@ def grade_case(
 		tool_budget_passed=tool_budget_passed,
 		tool_call_count=tool_call_count,
 		answer_passed=answer_passed,
+		actual_answer=actual_answer,
+		actual_tool_calls=actual_tool_calls
 	)
 
 
@@ -208,6 +230,7 @@ async def evaluate_case(
 	runner: AgentRunner,
 	agent: AgentDefinition,
 	case: EvalCase,
+	judge: AnswerJudge | None = None,
 ) -> GradeResult:
 	context = RunContext(
 		run_id=str(uuid.uuid4()),
@@ -232,8 +255,11 @@ async def evaluate_case(
 			tool_budget_passed=False,
 			tool_call_count=0,
 			answer_passed=False,
+			actual_ansswer=None,
+			actual_tool_calls=[],
+			run_id=context.run_id,
 			execution_status="error",
-			error=type(err).__name__
+			error=type(err).__name__,
 		)
 
 	if result.status != "completed":
@@ -250,22 +276,44 @@ async def evaluate_case(
 			tool_budget_passed=False,
 			tool_call_count=tool_call_count,
 			answer_passed=False,
+			actual_answer=None,
+			actual_tool_calls=[],
+			run_id=context.run_id,
 			execution_status="failed",
 			error="Agent execution unsuccessful",
 		)
 	
-	return grade_case(
+	grade = grade_case(
 		case=case,
 		actual_tool_calls=result.tool_calls,
 		actual_answer=result.output,
 	)
-
+	
+	grade.run_id = context.run_id
+	
+	if judge is not None and case.expected.judge_rubric:
+		try:
+			grade.judge_result = await judge.judge(
+				question=case.input,
+				answer=result.output,
+				rubric=case.expected.judge_rubric,
+			)
+		except Exception as err:
+			logger.exception(
+				"Judge failed | case_id=%s",
+				case.id
+			)
+			
+			grade.judge_error = type(err).__name__
+	
+	return grade
 
 async def evaluate_dataset(
 	runner: AgentRunner,
 	agent: AgentDefinition,
 	cases: list[EvalCase],
 	dataset_name: str,
+	judge: AnswerJudge | None = None,
 ) -> EvaluationReport:
 	
 	if not cases:
@@ -297,6 +345,7 @@ async def evaluate_dataset(
 			runner=runner,
 			agent=agent,
 			case=case,
+			judge=judge,
 		)
 		
 		grade_results.append(grade)
@@ -342,6 +391,42 @@ async def evaluate_dataset(
 	
 	failed_cases = total_cases - passed_cases
 	
+	judge_results = [
+		grade.judge_result
+		for grade in grade_results
+		if grade.judge_result is not None
+	]
+
+	judged_cases = len(judge_results)
+	
+	judge_passed_cases = sum(
+		judge_grade.passed
+		for judge_grade in judge_results
+	)
+	
+	judge_error_cases = sum(
+		grade.judge_error is not None
+		for grade in grade_results
+	)
+
+	judge_requested_cases = sum(
+		judge is not None and bool(case.expected.judge_rubric)
+		for case in cases
+	)
+
+	judge_pass_rate = (
+		judge_passed_cases / judged_cases
+		if judged_cases else None
+	)
+	
+	judge_average_score = (
+		sum(
+			judge_grade.score
+			for judge_grade in judge_results
+		) / judged_cases
+		if judged_cases else None
+	)
+	
 	execution_error_cases = sum(
 		grade.execution_status != "completed"
 		for grade in grade_results
@@ -376,6 +461,12 @@ async def evaluate_dataset(
 		trajectory_pass_rate=trajectory_pass_rate,
 		tool_budget_pass_rate=tool_budget_pass_rate,
 		answer_pass_rate=answer_pass_rate,
+		judge_requested_cases=judge_requested_cases,
+		judged_cases=judged_cases,
+		judge_passed_cases=judge_passed_cases,
+		judge_error_cases=judge_error_cases,
+		judge_pass_rate=judge_pass_rate,
+		judge_average_score=judge_average_score,	
 		duration_seconds=duration_seconds,
 		results=grade_results,
 		execution_error_cases=execution_error_cases,

@@ -10,6 +10,7 @@ from agent_harness.evaluation import (
 	grade_case,
 	evaluate_dataset,
 )
+from agent_harness.judges import JudgeResult
 from agent_harness.runtime import (
 	RunContext,
 	RunResult,
@@ -38,6 +39,28 @@ class FakeRunner:
 			raise response
 		return response
 
+class FakeJudge:
+	def __init__(self, score: int = 5):
+		self.score = score
+		self.calls = []
+	
+	async def judge(
+		self,
+		question: str,
+		answer: str,
+		rubric: str,
+	) -> JudgeResult:
+		
+		self.calls.append({
+			"question": question,
+			"answer": answer,
+			"rubric": rubric,
+		})
+
+		return JudgeResult(
+			score=self.score,
+			reasoning="Simulated eval result."
+		)
 
 @pytest.fixture
 def case():
@@ -639,3 +662,175 @@ def test_evaluate_dataset_execution_error(
 	
 	assert "Simulated provider failure" in caplog.text
 	assert "case-001" in caplog.text
+
+
+def test_evaluation_with_judge(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	eval_cases[1].expected.judge_rubric = (
+		"The answer must correctly identify the sum as four."
+	)
+
+	runner = FakeRunner(successful_responses)
+	judge = FakeJudge(score=5)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+			judge=judge,
+		)
+	)
+
+	assert report.passed_cases == 2
+	assert report.judge_requested_cases == 1
+	assert report.judged_cases == 1
+	assert report.judge_passed_cases == 1
+	assert report.judge_pass_rate == 1.0
+	assert report.judge_average_score == 5.0
+	
+	assert report.results[0].judge_result is None
+	assert report.results[1].judge_result.passed is True
+	
+	assert len(judge.calls) == 1
+
+def test_evaluation_without_judge(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	eval_cases[1].expected.judge_rubric = (
+		"The answer must correctly identify the sum as four."
+	)
+
+	runner = FakeRunner(successful_responses)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+		)
+	)
+
+	assert report.judged_cases == 0
+	assert report.judge_requested_cases == 0
+	assert report.judge_error_cases == 0
+	assert report.judge_pass_rate is None
+	assert report.pass_rate == 1.0
+
+def test_semantic_deterministic_grading_differs(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	successful_responses["What is 2 + 2?"] = RunResult(
+		output="The answer is four.",
+		status="completed",
+		tool_calls=[],
+	)
+
+	eval_cases[1].expected.judge_rubric = (
+		"The answer must correctly identify the sum as four."
+	)
+
+	runner = FakeRunner(successful_responses)
+	judge = FakeJudge(score=5)
+
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+			judge=judge
+		)
+	)
+	
+	assert report.pass_rate == 0.5
+	assert report.answer_pass_rate == 0.5
+	assert report.judge_pass_rate == 1.0
+	
+	assert report.results[1].answer_passed is False
+	assert report.results[1].judge_result.passed is True
+
+def test_judge_executon_error(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	class FailingJudge:
+		async def judge(
+			self,
+			question: str,
+			answer: str,
+			rubric: str,
+		) -> JudgeResult:
+			raise RuntimeError("Simulated judge failure")
+
+	eval_cases[1].expected.judge_rubric = (
+		"The answer must directly answer as four."
+	)
+
+	runner = FakeRunner(successful_responses)
+	judge = FailingJudge()
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+			judge=judge,
+		)
+	)
+
+	assert report.pass_rate == 1.0
+	assert report.execution_success_rate == 1.0
+	assert report.execution_error_cases == 0
+	
+	assert report.judge_requested_cases == 1
+	assert report.judged_cases == 0
+	assert report.judge_error_cases == 1
+	assert report.judge_pass_rate is None
+	assert report.judge_average_score is None
+
+	assert report.results[1].judge_error == "RuntimeError"
+	assert report.results[1].judge_result is None
+
+def test_multiple_judge_scores(
+	eval_agent,
+	eval_cases,
+	successful_responses,
+):
+	
+	eval_cases[0].expected.judge_rubric = ( 
+		"The answer must be music related."
+	)
+	eval_cases[1].expected.judge_rubric = (                 
+		"The answer must directly answer as four."        
+	)
+
+	runner = FakeRunner(successful_responses)
+	judge = FakeJudge(score=3)
+	
+	report = asyncio.run(
+		evaluate_dataset(
+			runner=runner,
+			agent=eval_agent,
+			cases=eval_cases,
+			dataset_name="test-dataset",
+			judge=judge,
+		)
+	)
+
+	assert report.judged_cases == 2
+	assert report.judge_passed_cases == 0
+	assert report.judge_pass_rate == 0.0
+	assert report.judge_average_score == 3.0
+	assert report.pass_rate == 1.0

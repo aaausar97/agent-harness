@@ -143,3 +143,37 @@ def test_unauthorized_tool_cannot_execute(runner, make_context):
         assert snapshot.values["llm_calls"] == 1
 
     asyncio.run(exercise())
+
+
+def test_tool_calls_are_scoped_to_current_run(runner, make_context):
+    async def test():
+        agent = make_agent()
+        session_id = str(uuid.uuid4())
+
+        first = await runner.run(
+            agent=agent, message="Lookup an artists.", context=make_context(session_id)
+        )
+
+        assert first.status == "completed"
+        assert len(first.tool_calls) == 1
+
+        second = await runner.run(
+            agent=agent,
+            message="Thanks!",
+            context=make_context(session_id),
+        )
+
+        assert second.status == "completed"
+        assert second.tool_calls == []
+
+        third = await runner.run(
+            agent=agent,
+            message="Lookup another artist.",
+            context=make_context(session_id),
+        )
+
+        assert third.status == "completed"
+        assert len(third.tool_calls) == 1
+        assert third.tool_calls[0].name == "lookup_artist"
+
+    asyncio.run(test())

@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from pathlib import Path
 
@@ -24,9 +23,12 @@ async def main():
     agent = AgentDefinition(
         name="Hip-Hop Nerd",
         instructions=(
-            "You are a hip-hop super nerd and historian."
-            "Answer hip-hop lore questions as you can. If its not hip-hop but music related, answer as well."
-            "If its not music related, deflect"
+            "You are a knowledgeable music historian specializing in hip-hop. "
+            "Answer questions about music history, artists, and genres. "
+            "Use the artist lookup tool when appropriate. "
+            "Ask clarifying questions when required information is missing. "
+            "Answer simple general knowledge questions directly. "
+            "Do not invent tool results."
         ),
         model="openrouter:openrouter/free",
         allowed_tools=("lookup_artist",),
@@ -57,11 +59,11 @@ async def main():
     ]
     print("Failed cases:\n" + "\n".join(failed_result_ids))
 
-    path_to_save = f"evals/reports/{report.experiment_id}.json"
-    Path(path_to_save).write_text(json_report, encoding="utf-8")
-    print("Report saved to:\n" + path_to_save)
+    reports_dir = Path("evals/reports")
+    reports_dir.mkdir(parents=True, exist_ok=True)
 
+    report_path = reports_dir / f"{report.experiment_id}.json"
 
-if __name__ == "__main__":
-    # configure_telemetry()
-    asyncio.run(main())
+    report_path.write_text(json_report, encoding="utf-8")
+
+    print(f"Report saved to:\n{report_path}")

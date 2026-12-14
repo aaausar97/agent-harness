@@ -1,36 +1,346 @@
 # Agent Harness
 
-Agent Harness is a reusable Python runtime for building tool-using agents
-with LangGraph and tracing their execution with OpenTelemetry.
+A reusable Python runtime and evaluation framework for building,
+observing, and evaluating tool-using AI agents.
 
-It's in early development. Start with the example to see how an agent runs
-and calls tools. The test suite covers the runner, tools, telemetry, and metrics.
+Agent Harness separates agent configuration, execution, and evaluation
+to support interchangeable runtimes, controlled tool execution,
+and measurable agent behavior.
 
-## Quickstart
+Built with Python, LangGraph, LangChain, Pydantic, and OpenTelemetry.
 
-Requires Python 3.13 or later, [uv](https://docs.astral.sh/uv/), and an API
-key for the model provider you use.
+## Features
 
-```sh
-uv sync
+### Agent Runtime
+
+- Configurable agent definitions.
+- OpenAI and OpenRouter model providers.
+- Asynchronous agent execution.
+- Agent-specific tool authorization.
+- Multi-turn session memory.
+- Configurable execution timeouts and call budgets.
+
+### Evaluation Framework
+
+- Versioned JSONL evaluation datasets.
+- Deterministic tool selection and argument grading.
+- Ordered and unordered trajectory matching.
+- Rubric-based LLM-as-a-judge evaluation.
+- Execution failure tracking.
+- Experiment reports and regression comparisons.
+
+### Observability and Reliability
+
+- OpenTelemetry tracing and metrics.
+- Model and tool invocation instrumentation.
+- Execution duration tracking.
+- Configurable runtime execution policies.
+- Automated testing and GitHub Actions CI.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    App[Application] --> Runner[AgentRunner Protocol]
+    Eval[Evaluation Harness] --> Runner
+
+    Runner -. implemented by .-> Runtime[LangGraph Runner]
+
+    Runtime --> Models[Model Providers]
+    Runtime --> Tools[Authorized Tools]
+    Runtime --> Memory[Session Memory]
+    Runtime --> Policy[Execution Policy]
+    Runtime --> Telemetry[OpenTelemetry]
+
+    Eval --> Grading[Deterministic Grading]
+    Eval --> Judge[LLM Judge]
+
+    Grading --> Reports[Evaluation Reports]
+    Judge --> Reports
+
+    Reports --> Comparison[Experiment Comparison]
+```
+
+The runtime exposes a common execution interface through the
+`AgentRunner` protocol. Evaluation workflows depend on this
+interface rather than a specific orchestration framework.
+
+See the [architecture documentation](docs/ARCHITECTURE.md)
+for implementation details and design constraints.
+
+## Getting Started
+
+### Requirements
+
+- Python 3.13+
+- [uv](https://docs.astral.sh/uv/)
+- API credentials for live model execution
+
+### Installation
+
+```bash
+git clone https://github.com/aaausar97/agent-harness.git
+cd agent-harness
+
+uv sync --locked
+```
+
+### Configuration
+
+```bash
 cp .env.example .env
 ```
 
-Set `OPENAI_API_KEY` or `OPENROUTER_API_KEY` in `.env`, depending on your
-provider. Don't commit `.env`.
+Configure credentials for the provider you intend to use.
 
-```sh
-uv run python examples/run_agent.py
+```dotenv
+OPENAI_API_KEY=
+OPENROUTER_API_KEY=
 ```
 
-## Tests
+The current examples use OpenRouter by default.
 
-```sh
-uv run pytest
+Do not commit API credentials.
+
+## Running an Agent
+
+```bash
+uv run --env-file .env python examples/run_agent.py
 ```
+
+### Defining an Agent
+
+```python
+from agent_harness.agents import AgentDefinition
+
+agent = AgentDefinition(
+    name="music-researcher",
+    instructions="Help users discover music and artists.",
+    model="openrouter:openrouter/free",
+    allowed_tools=("lookup_artist",),
+)
+```
+
+### Executing an Agent
+
+```python
+import asyncio
+import uuid
+
+from agent_harness.langgraph_runner import LangGraphRunner
+from agent_harness.runtime import RunContext
+
+
+async def main():
+    runner = LangGraphRunner()
+
+    result = await runner.run(
+        agent=agent,
+        message="Find a techno artist from Detroit.",
+        context=RunContext(
+            run_id=str(uuid.uuid4()),
+            session_id=str(uuid.uuid4()),
+        ),
+    )
+
+    print(result.status)
+    print(result.output)
+    print(result.tool_calls)
+
+
+asyncio.run(main())
+```
+
+Use the agent definition from the preceding example and ensure
+provider credentials are available in the environment.
+
+Reusing a runner instance and session identifier preserves
+conversation history across invocations.
+
+## Defining Tools
+
+Tools are registered centrally and explicitly authorized
+through individual agent definitions.
+
+```python
+from langchain_core.tools import tool
+
+from agent_harness.tools import TOOL_REGISTRY
+
+
+@tool
+def add_numbers(a: int, b: int) -> int:
+    """Return the sum of two integers."""
+    return a + b
+
+
+TOOL_REGISTRY["add_numbers"] = add_numbers
+```
+
+Grant an agent access by including the registered tool name
+in its configuration:
+
+```python
+allowed_tools=("add_numbers",)
+```
+
+Registering a tool does not automatically authorize its use.
+
+## Execution Policies
+
+Execution policies bound the amount of work an agent can perform
+during an individual invocation.
+
+```python
+from agent_harness.runtime import ExecutionPolicy
+from agent_harness.langgraph_runner import LangGraphRunner
+
+runner = LangGraphRunner(
+    policy=ExecutionPolicy(
+        timeout_seconds=60,
+        max_model_calls=8,
+        max_tool_calls=10,
+    )
+)
+```
+
+Execution budgets reset between runs independently of
+conversation history.
+
+## Evaluating Agents
+
+The evaluation framework measures both agent behavior and
+response quality against structured datasets.
+
+```bash
+uv run --env-file .env python examples/run_evaluation.py
+```
+
+The included evaluation datasets use artist discovery as a
+controlled domain for testing tool selection, argument accuracy,
+multi-step execution, and response quality.
+
+| Evaluation dimension | Purpose |
+|---|---|
+| Tool selection | Did the agent request the correct tools? |
+| Tool arguments | Did it supply the expected arguments? |
+| Trajectory | Did it follow the expected execution path? |
+| Tool budget | Did it stay within the expected call limit? |
+| Answer matching | Did the response contain required text? |
+| Semantic judging | Did the response satisfy the rubric? |
+| Execution reliability | Did the agent complete successfully? |
+
+Evaluation reports are saved as JSON under `evals/reports/`.
+
+### Comparing Experiments
+
+```bash
+uv run python examples/compare_evaluations.py \
+    evals/reports/baseline.json \
+    evals/reports/candidate.json
+```
+
+Replace the filenames with existing evaluation reports.
+
+The comparison identifies metric deltas, improved cases,
+regressions, and changes in execution duration.
+
+See the [evaluation documentation](docs/EVALUATION.md) for
+dataset schemas, grading strategies, and report interpretation.
+
+## Observability
+
+The runtime uses OpenTelemetry to instrument agent execution.
+
+### Traces
+
+| Span | Description |
+|---|---|
+| `agent.run` | Complete agent invocation |
+| `agent.model` | Individual model request |
+| `agent.tool` | Individual tool execution |
+
+### Metrics
+
+| Metric | Description |
+|---|---|
+| `agent.runs` | Agent invocations by outcome |
+| `agent.run.duration` | Execution duration histogram |
+| `agent.model.calls` | Model invocation attempts |
+| `agent.tool.calls` | Successful tool executions |
+
+Telemetry configuration is independent of runtime instrumentation,
+allowing alternative exporters to be configured.
+
+## Testing and Development
+
+The automated test suite uses fake models, runners, and judges
+to test behavior without requiring live model credentials.
+
+Run the test suite:
+
+```bash
+uv run pytest -q
+```
+
+Run linting and formatting checks:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+```
+
+Apply formatting:
+
+```bash
+uv run ruff format .
+```
+
+Continuous integration validates code quality and automated tests
+through GitHub Actions.
+
+## Documentation
+
+- [System Architecture](docs/ARCHITECTURE.md)
+- [Evaluation Framework](docs/EVALUATION.md)
+
+### Architecture Decision Records
+
+- [ADR 001: Protocol-Based Agent Runner](docs/decisions/001-agent-runner-protocol.md)
+- [ADR 002: LangGraph Orchestration](docs/decisions/002-langgraph-orchestration.md)
+- [ADR 003: Hybrid Agent Evaluation](docs/decisions/003-hybrid-evaluation.md)
+
+## Current Limitations
+
+- Session memory is not persisted across process restarts.
+- Tool registration is static.
+- Evaluation datasets are executed sequentially.
+- External side effects do not have idempotency guarantees.
+- Multi-turn tool call attribution requires further refinement.
+- Production deployment and distributed execution are not included.
+
+See [Known Limitations](docs/ARCHITECTURE.md#known-limitations)
+for additional details.
+
+## Roadmap
+
+- [ ] Durable PostgreSQL checkpointing
+- [ ] Long-term memory and retrieval
+- [ ] External API and web search tools
+- [ ] Retry policies and idempotency
+- [ ] Human-in-the-loop approvals
+- [ ] Dynamic skill loading
+- [ ] FastAPI service
+- [ ] Streaming and concurrent execution
+- [ ] Containerized deployment
+- [ ] Prometheus and Grafana integration
+- [ ] Token usage and cost accounting
+- [ ] Automated evaluation regression gates
 
 ## License
 
 [MIT](LICENSE)
 
-Agent Harness is built and maintained by [Sp!ke Studios](https://www.spikestudios.xyz).
+---
+
+Built and maintained by [Sp!ke Studios](https://www.spikestudios.xyz).

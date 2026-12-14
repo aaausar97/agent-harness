@@ -181,7 +181,7 @@ Grant an agent access by including the registered tool name
 in its configuration:
 
 ```python
-allowed_tools=("add_numbers",)
+allowed_tools = ("add_numbers",)
 ```
 
 Registering a tool does not automatically authorize its use.

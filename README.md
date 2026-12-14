@@ -316,7 +316,6 @@ through GitHub Actions.
 - Tool registration is static.
 - Evaluation datasets are executed sequentially.
 - External side effects do not have idempotency guarantees.
-- Multi-turn tool call attribution requires further refinement.
 - Production deployment and distributed execution are not included.
 
 See [Known Limitations](docs/ARCHITECTURE.md#known-limitations)

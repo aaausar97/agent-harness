@@ -4,7 +4,6 @@ from time import perf_counter
 from typing import Annotated
 
 from langchain.messages import (
-    AIMessage,
     AnyMessage,
     HumanMessage,
     SystemMessage,
@@ -44,7 +43,14 @@ class LangGraphRunner:
         self.checkpointer = InMemorySaver()
         self.policy = policy or ExecutionPolicy()
 
-    def build_graph(self, agent: AgentDefinition):
+    def build_graph(
+        self,
+        agent: AgentDefinition,
+        requested_tools: list[ToolCallRecord] | None = None,
+    ):
+        if requested_tools is None:
+            requested_tools = []
+
         model_call_count = 0
         tool_call_count = 0
 
@@ -87,6 +93,14 @@ class LangGraphRunner:
                         SystemMessage(content=agent.instructions),
                         *state["messages"],
                     ]
+                )
+
+                requested_tools.extend(
+                    ToolCallRecord(
+                        name=tool_call["name"],
+                        args=tool_call["args"],
+                    )
+                    for tool_call in response.tool_calls
                 )
 
                 span.set_attribute(
@@ -156,7 +170,12 @@ class LangGraphRunner:
             started = perf_counter()
             run_status = "failed"  # default until successful execution
             try:
-                graph = self.build_graph(agent)
+                requested_tools: list[ToolCallRecord] = []
+
+                graph = self.build_graph(
+                    agent,
+                    requested_tools=requested_tools,
+                )
 
                 config = {
                     "configurable": {
@@ -170,22 +189,12 @@ class LangGraphRunner:
                         config=config,
                     )
 
-                tool_calls = [
-                    ToolCallRecord(
-                        name=tool_call["name"],
-                        args=tool_call["args"],
-                    )
-                    for message in result["messages"]
-                    if isinstance(message, AIMessage)
-                    for tool_call in message.tool_calls
-                ]
-
                 run_status = "completed"
 
                 return RunResult(
                     output=str(result["messages"][-1].content),
                     status="completed",
-                    tool_calls=tool_calls,
+                    tool_calls=requested_tools,
                 )
 
             except OpenAIRateLimitError as err:
@@ -195,6 +204,7 @@ class LangGraphRunner:
                 return RunResult(
                     output="Model provider temporarily unavailable",
                     status="failed",
+                    tool_calls=requested_tools,
                 )
             except ExecutionLimitExceeded as err:
                 logger.warning(
@@ -210,6 +220,7 @@ class LangGraphRunner:
                 return RunResult(
                     output=str(err),
                     status="failed",
+                    tool_calls=requested_tools,
                 )
             except TimeoutError as err:
                 logger.warning(
@@ -225,6 +236,7 @@ class LangGraphRunner:
                 return RunResult(
                     output="Agent execution timed out.",
                     status="failed",
+                    tool_calls=requested_tools,
                 )
             except Exception as err:
                 logger.exception(f"Unexpected error during run: {err}")

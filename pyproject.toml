@@ -1,7 +1,7 @@
 [project]
 name = "agent-harness"
 version = "0.1.0"
-description = "Add your description here"
+description = "A reusable Python runtime and evaluation framework for AI agents."
 readme = "README.md"
 authors = [
     { name = "Ausar Mundra", email = "ausarmundra@icloud.com" }
@@ -18,9 +18,20 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "python-dotenv>=1.2.4",
 ]
+license = "MIT"
+keywords = [
+    "agents",
+    "llm",
+    "langgraph",
+    "evaluation",
+    "observability",
+    "opentelemetry",
+]
 
-[project.scripts]
-agent-harness = "agent_harness:main"
+[project.urls]
+Homepage = "https://www.spikestudios.xyz"
+Repository = "https://github.com/aaausar97/agent-harness"
+Issues = "https://github.com/aaausar97/agent-harness/issues"
 
 [build-system]
 requires = ["uv_build>=0.13.12,<0.14.0"]

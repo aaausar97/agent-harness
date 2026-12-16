@@ -5,6 +5,7 @@ import pytest
 from langchain_core.messages import (
     ToolMessage,
 )
+from langgraph.checkpoint.memory import InMemorySaver
 
 from agent_harness.agents import AgentDefinition
 from agent_harness.langgraph_runner import LangGraphRunner
@@ -177,3 +178,16 @@ def test_tool_calls_are_scoped_to_current_run(runner, make_context):
         assert third.tool_calls[0].name == "lookup_artist"
 
     asyncio.run(test())
+
+
+def test_default_checkpointer():
+    runner = LangGraphRunner()
+
+    assert isinstance(runner.checkpointer, InMemorySaver)
+
+
+def test_injected_checkpointer():
+    checkpointer = InMemorySaver()
+    runner = LangGraphRunner(checkpointer=checkpointer)
+
+    assert runner.checkpointer is checkpointer

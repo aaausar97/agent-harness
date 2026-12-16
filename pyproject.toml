@@ -45,6 +45,11 @@ dev = [
     "ruff>=0.17.7",
 ]
 
+[tool.pytest.ini_options]
+markers = [
+    "integration: tests requiring external infrastructure"
+]
+
 [tool.ruff]
 line-length = 88
 target-version = "py313"

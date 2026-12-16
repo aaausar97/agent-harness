@@ -10,6 +10,7 @@ from langchain.messages import (
     ToolMessage,
 )
 from langchain_openai.chat_models.base import OpenAIRateLimitError
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -39,8 +40,15 @@ class AgentState(TypedDict):
 
 
 class LangGraphRunner:
-    def __init__(self, policy: ExecutionPolicy | None = None):
-        self.checkpointer = InMemorySaver()
+    def __init__(
+        self,
+        policy: ExecutionPolicy | None = None,
+        *,
+        checkpointer: BaseCheckpointSaver | None = None,
+    ):
+        self.checkpointer = (
+            checkpointer if checkpointer is not None else InMemorySaver()
+        )
         self.policy = policy or ExecutionPolicy()
 
     def build_graph(

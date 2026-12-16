@@ -299,6 +299,56 @@ uv run ruff format .
 Continuous integration validates code quality and automated tests
 through GitHub Actions.
 
+## Persistent Session State
+
+Agent Harness supports optional PostgreSQL-backed checkpointing
+for durable conversation state.
+
+### Setup
+
+Configure PostgreSQL credentials in `.env` using `.env.example`
+as a reference.
+
+Start PostgreSQL:
+
+```bash
+docker compose up -d --wait
+```
+
+Initialize the checkpoint schema:
+
+```bash
+uv run python scripts/setup_database.py
+```
+
+### Run a Persistent Agent
+
+```bash
+uv run --env-file .env python examples/run_persistent_agent.py \
+  --session-id music-001 \
+  --message "My favorite genre is techno."
+```
+
+Start another process using the same session identifier:
+
+```bash
+uv run --env-file .env python examples/run_persistent_agent.py \
+  --session-id music-001 \
+  --message "What is my favorite genre?"
+```
+
+The agent can recover conversation state from PostgreSQL
+even after the original Python process terminates.
+
+### Integration Tests
+
+PostgreSQL integration tests are opt-in and require an
+initialized database.
+
+```bash
+RUN_POSTGRES_TESTS=1 uv run pytest -m integration -v
+```
+
 ## Documentation
 
 - [System Architecture](docs/ARCHITECTURE.md)

@@ -28,7 +28,13 @@ flowchart TD
 
     Graph --> Models[Model Factory]
     Graph --> Tools[Tool Registry]
-    Graph --> Memory[In-Memory Checkpointer]
+    
+    Runner[LangGraphRunner] --> Graph[Agent Graph]
+    Graph --> Checkpointer[Checkpoint Backend]
+    Checkpointer --> Memory[InMemorySaver]
+    Checkpointer --> Postgres[AsyncPostgresSaver]
+    Postgres --> Pool[Async Connection Pool]
+    Pool --> DB[(PostgreSQL)]
 
     Models --> OpenAI
     Models --> OpenRouter
@@ -116,24 +122,33 @@ sequenceDiagram
     Graph-->>Runner: Updated state
     Runner-->>App: RunResult
 ```
-
 ## State and Session Management
 
-Session memory is maintained using LangGraph's `InMemorySaver`.
+Session state is maintained through an injectable LangGraph
+checkpoint backend.
 
-Each execution receives a `RunContext` containing two identifiers:
+Two persistence backends are supported:
 
-- `run_id`: Identifies an individual agent invocation.
-- `session_id`: Identifies a conversation across multiple invocations.
+- InMemorySaver: Default, process-local checkpoint storage.
+- AsyncPostgresSaver: Durable PostgreSQL-backed checkpoint storage.
 
-The runner maps `session_id` to LangGraph's checkpoint thread ID.
-Reusing a session identifier allows an agent to access previous
-conversation state within the same runner instance.
+Each execution receives a RunContext containing two identifiers:
 
-Each evaluation case receives a unique session identifier to
-prevent conversation history from influencing independent cases.
+- run_id: Identifies an individual agent invocation.
+- session_id: Identifies a conversation across invocations.
 
-Session state is not persisted across process restarts.
+The runner maps session_id to LangGraph's checkpoint thread ID.
+
+When PostgreSQL persistence is enabled, independent runner
+instances can restore conversation state using the same
+session identifier.
+
+The application owns the database connection pool lifecycle.
+The runner consumes the supplied checkpointer without managing
+database credentials or connections.
+
+Evaluation cases receive unique session identifiers to prevent
+conversation history from influencing independent cases.
 
 ## Tool Authorization
 
@@ -332,14 +347,16 @@ without rewriting the instrumented execution logic.
 
 ### State Persistence
 
-Session state is maintained using LangGraph's `InMemorySaver`.
+PostgreSQL-backed checkpointing supports durable session state
+across application restarts.
 
-Conversation history is scoped to the lifetime of the runner
-instance and is not persisted across process restarts or shared
-between application instances.
+The runtime does not yet provide:
 
-The current implementation does not support durable checkpointing
-or long-term memory across sessions.
+- Long-term memory across sessions.
+- Checkpoint retention or automatic pruning.
+- Conversation summarization or context compaction.
+- Coordination of concurrent writes to the same session.
+- Authentication or tenant-level session authorization.
 
 ### Tool Execution
 
